@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/xlack?useSSL=false&serverTimezone=UTC
+    username: root
+    password: Pr1nc3s41289!
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true

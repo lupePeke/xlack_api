@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Xlack Client</title>
+    <meta charset="UTF-8">
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs/lib/stomp.min.js"></script>
+</head>
+
+<body>
+
+<h2>Xlack</h2>
+
+<div>
+    <label>Usuario:</label>
+    <select id="userSelect"></select>
+    <button onclick="selectUser()">Seleccionar</button>
+</div>
+
+<hr>
+
+<div>
+    <label>Canales:</label>
+    <select id="channelSelect"></select>
+    <button onclick="connectToChannel()">Entrar</button>
+</div>
+
+
+<div>
+    <label>Mensaje Directo (User ID):</label>
+    <input id="dmUserId" />
+    <button onclick="connectDirect()">Conectar Mensaje Directo</button>
+</div>
+
+<hr>
+
+
+<div id="messages" style="border:1px solid #ccc; height:250px; overflow:auto;"></div>
+
+<input id="messageInput" placeholder="Mensaje..." />
+<input type="hidden" id="parentIdInput" placeholder="Parent ID (thread opcional)" />
+<button onclick="sendMessage()">Enviar</button>
+<!--<button onclick="sendDirectMessage()">Enviar Mensaje Directo</button>-->
+
+<hr>
+
+<h3>Notificaciones</h3>
+<div id="notifications" style="border:1px solid #ccc; height:50px; overflow:auto;"></div>
+
+<script>
+let stompClient = null;
+let currentUserId = null;
+let currentChannelId = null;
+let currentSubscription = null;
+
+const socket = new SockJS('http://localhost:8080/ws/chat');
+stompClient = Stomp.over(socket);
+
+window.onload = function () {
+    loadUsers();
+    loadChannels();
+
+    stompClient.connect({}, () => {
+        console.log("WebSocket conectado");
+    });
+};
+
+async function loadUsers() {
+    const res = await fetch('http://localhost:8080/manage/users');
+    const users = await res.json();
+
+    const select = document.getElementById("userSelect");
+
+    users.forEach(u => {
+        const opt = document.createElement("option");
+        opt.value = u.id;
+        opt.textContent = u.username;
+        select.appendChild(opt);
+    });
+}
+
+function selectUser() {
+    currentUserId = document.getElementById("userSelect").value;
+    subscribeToNotifications(currentUserId);
+}
+
+function subscribeToNotifications(userId) {
+    console.log("user to subscribe notification: " + userId);
+    stompClient.subscribe('/topic/notifications/' + userId, msg => {
+        const notif = JSON.parse(msg.body);
+        renderNotification(notif);
+    });
+}
+
+function renderNotification(n) {
+    const div = document.createElement("div");
+    div.textContent = "🔔" + n.message;
+    document.getElementById("notifications").appendChild(div);
+}
+
+async function loadChannels() {
+    const res = await fetch('http://localhost:8080/manage/channels');
+    const channels = await res.json();
+
+    const select = document.getElementById("channelSelect");
+
+    channels.forEach(c => {
+        const opt = document.createElement("option");
+        opt.value = c.channelId;
+        opt.textContent = c.name;
+        select.appendChild(opt);
+    });
+}
+
+function connectToChannel() {
+    const channelId = document.getElementById("channelSelect").value;
+    document.getElementById("messages").innerHTML = "";
+    subscribeToChannel(channelId);
+}
+
+function subscribeToChannel(channelId) {
+
+    if (currentSubscription) currentSubscription.unsubscribe();
+    currentChannelId = channelId;
+    console.log("currentChannelI: "+currentChannelId);
+    currentSubscription = stompClient.subscribe(
+        '/topic/channel/' + channelId,
+        msg => renderMessage(JSON.parse(msg.body))
+    );
+}
+
+function renderMessage(msg) {
+    const div = document.createElement("div");
+
+    div.innerHTML = `
+        <b>${msg.senderName}</b>: ${msg.content}
+        <br/>
+        <button title="Like" onclick="react('${msg.id}', 'like')">👍</button>
+        <hr/>
+    `;
+
+    document.getElementById("messages").appendChild(div);
+}
+
+function sendMessage() {
+
+    fetch('http://localhost:8080/api/v1/messages/channel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            senderId: currentUserId,
+            channelId: currentChannelId,
+            content: document.getElementById("messageInput").value,
+            parentId: document.getElementById("parentIdInput").value || null
+        })
+    });
+    document.getElementById("messageInput").value = "";
+}
+
+function connectDirect() {
+    const other = document.getElementById("dmUserId").value;
+    const channelId = buildDM(currentUserId, other);
+    document.getElementById("messages").innerHTML = "";
+    subscribeToChannel(channelId);
+}
+
+function sendDirectMessage() {
+    const other = document.getElementById("dmUserId").value;
+
+    fetch('http://localhost:8080/api/v1/messages/direct', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            senderId: currentUserId,
+            receiverId: other,
+            content: document.getElementById("messageInput").value
+        })
+    });
+}
+
+function buildDM(a, b) {
+    return a < b ? a + "_" + b : b + "_" + a;
+}
+
+function react(messageId, type) {
+    fetch('http://localhost:8080/api/v1/messages/reactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            messageId: messageId,
+            userId: currentUserId,
+            type: type
+        })
+    });
+}
+</script>
+
+</body>
+</html>
